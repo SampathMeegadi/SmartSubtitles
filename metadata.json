@@ -1,0 +1,7 @@
+{
+  "name": "SmartSubtitles",
+  "description": "An advanced audio transcription and romanization tool powered by SmartSubtitles Technology. Upload an audio file in any language, and the application will detect the language, provide a transcription in its native script, and convert it to a phonetically accurate romanized version using only English letters.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
