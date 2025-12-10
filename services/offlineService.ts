@@ -1,3 +1,4 @@
+
 import type { TranscriptionResult, DialogueLine } from '../types';
 
 export interface ProgressUpdate {
@@ -24,34 +25,41 @@ export const modelLoadingProgress = new Progress();
 
 // Robust Fallback Chain
 // Strategy: 
-// 1. Try Balanced Models (Speed/Accuracy)
-// 2. Try Fast/Small Models (Low Memory)
-// 3. Try Alternative Sources (ONNX Community)
-// 4. Try Larger Models (Last Resort/Power Users)
+// 1. Try Turbo/Distilled Models (Best Speed/Accuracy Balance)
+// 2. Try Standard Models (High Reliability)
+// 3. Try Multilingual variants if English-specific fails
+// 4. Try ONNX Community mirrors if Xenova is down
 const MODEL_FALLBACK_CHAIN = [
-    // TIER 1: Balanced & Fast (Xenova)
-    'Xenova/whisper-small',
-    'Xenova/distil-whisper-small.en', // Very fast for English
-    'Xenova/whisper-small.en',
-    
-    // TIER 2: Low Resource / High Speed (Xenova)
-    'Xenova/whisper-base',
-    'Xenova/whisper-base.en',
-    'Xenova/whisper-tiny',
-    'Xenova/whisper-tiny.en',
-
-    // TIER 3: Alternative Source (ONNX Community) - Mirrors often work if Xenova is rate-limited/down
-    'onnx-community/whisper-small',
-    'onnx-community/distil-whisper-small.en',
-    'onnx-community/whisper-base',
-    'onnx-community/whisper-base.en',
-    'onnx-community/whisper-tiny',
-    'onnx-community/whisper-tiny.en',
-    
-    // TIER 4: Specialized / Larger (If memory permits, these might work if others fail due to specific corruption)
+    // TIER 1: High Efficiency (The "Goldilocks" zone)
+    'Xenova/whisper-large-v3-turbo',
+    'Xenova/distil-whisper-large-v3',
     'Xenova/distil-whisper-medium.en',
+    'Xenova/distil-whisper-small.en',
+
+    // TIER 2: Standard English (Reliable)
+    'Xenova/whisper-tiny.en',
+    'Xenova/whisper-base.en',
+    'Xenova/whisper-small.en',
+    'Xenova/whisper-medium.en',
+    'Xenova/whisper-large-v2',
+
+    // TIER 3: Standard Multilingual (If language detection needed)
+    'Xenova/whisper-tiny',
+    'Xenova/whisper-base',
+    'Xenova/whisper-small',
     'Xenova/whisper-medium',
-    'Xenova/whisper-large-v3-turbo' // New turbo model, efficient but large
+    
+    // TIER 4: ONNX Community Mirrors (Redundancy)
+    'onnx-community/whisper-large-v3-turbo',
+    'onnx-community/distil-whisper-large-v3',
+    'onnx-community/whisper-tiny.en',
+    'onnx-community/whisper-base.en',
+    'onnx-community/whisper-small.en',
+    'onnx-community/whisper-medium.en',
+    
+    // TIER 5: Legacy / Heavy
+    'Xenova/whisper-large-v3',
+    'Xenova/whisper-large',
 ];
 
 class OfflineTranscriptionService {
@@ -64,6 +72,7 @@ class OfflineTranscriptionService {
         
         // Configure environment to prefer cached models but fetch if needed
         env.allowLocalModels = false; 
+        env.useBrowserCache = true;
         
         return await pipeline('automatic-speech-recognition', modelName, {
             progress_callback: (progress: { status: string, progress: number, file: string }) => {
@@ -185,7 +194,7 @@ class OfflineTranscriptionService {
                 if (i < totalModels - 1) {
                     const nextModelName = MODEL_FALLBACK_CHAIN[i + 1].split('/').pop();
                     modelLoadingProgress.emit(0, `Model ${safeModelName} failed. Switching to fallback (${nextModelName})...`);
-                    await new Promise(resolve => setTimeout(resolve, 1500)); // Visible delay for user awareness
+                    await new Promise(resolve => setTimeout(resolve, 1000)); // Visible delay for user awareness
                 }
             }
         }

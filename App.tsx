@@ -1,3 +1,4 @@
+
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { TranscriptionResult, HistoryItem } from './types';
 import { processFile as processFileOnline } from './services/geminiService';
@@ -721,3 +722,4 @@ const App: React.FC = () => {
 };
 
 export default App;
+

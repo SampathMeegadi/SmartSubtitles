@@ -1,3 +1,77 @@
+### Node / JS / Vite ###
+node_modules/
+/.pnp/
+.pnp.js
+dist/
+build/
+/.turbo/
+.turbo/
+.vite/
+.cache/
+/.parcel-cache/
+/.next/
+/.out/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Env files
+.env
+.env.*.local
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Editor / IDE
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Coverage
+coverage/
+
+# Lockfiles for alternative package managers (optional to keep/remove)
+# package-lock.json
+# pnpm-lock.yaml
+# yarn.lock
+
+# Mac/Windows specific
+desktop.ini
+
+# Local model / large binary directories
+# (If you download or cache model weights locally, exclude them)
+models/
+weights/
+*.ckpt
+*.bin
+*.pt
+*.safetensors
+
+# transformers / huggingface cache
+transformers_cache/
+.cache/huggingface/
+hf_cache/
+
+# Audio recorder temporary files
+*.wav.tmp
+
+# Generated service workers, bundles
+service-worker.js
+
+# Optional: keep IDE test snapshots out
+__snapshots__/
 # Logs
 logs
 *.log
