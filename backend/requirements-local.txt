@@ -1,0 +1,5 @@
+# Optional: fully local (no Gemini) server engine with real speaker diarization.
+# Heavy (PyTorch). Install only if you want ENGINE=local.
+-r requirements.txt
+faster-whisper>=1.1
+pyannote.audio>=3.3

@@ -1,0 +1,9 @@
+audio,language,reference_native,reference_roman
+samples/te_01.wav,Telugu,నువ్వు ఏం చేస్తున్నావ్,nuvvu em chestunnav
+samples/te_02.wav,Telugu,నేను ఇంటికి వెళ్తున్నాను,nenu intiki veltunnanu
+samples/hi_01.wav,Hindi,तुम क्या कर रहे हो,tum kya kar rahe ho
+samples/hi_02.wav,Hindi,मैं घर जा रहा हूँ,main ghar ja raha hoon
+samples/ta_01.wav,Tamil,எப்படி இருக்கீங்க,eppadi irukkeenga
+samples/ta_02.wav,Tamil,நான் வீட்டுக்கு போறேன்,naan veettukku poren
+samples/kn_01.wav,Kannada,ನೀವು ಹೇಗಿದ್ದೀರಾ,neevu hegiddeera
+samples/ml_01.wav,Malayalam,സുഖമാണോ,sukhamaano

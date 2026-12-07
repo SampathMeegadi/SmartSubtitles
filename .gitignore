@@ -96,3 +96,19 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+### SmartSubtitles backend ###
+backend/.venv/
+backend/storage/
+backend/*.db
+backend/.env
+backend/eval/samples/
+backend/eval/report.md
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+### Frontend tooling ###
+frontend/playwright-report/
+frontend/test-results/
+frontend/dev-dist/
