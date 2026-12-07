@@ -8,7 +8,6 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import desc, select
@@ -45,6 +44,7 @@ def _allowed(mime: str) -> bool:
 def _to_out(row: Transcription) -> TranscriptionOut:
     out = TranscriptionOut.model_validate(row, from_attributes=True)
     out.has_media = bool(row.media_path and Path(row.media_path).exists())
+    out.clone_consent = row.clone_consent_at is not None
     return out
 
 
@@ -56,14 +56,16 @@ async def _owned(session: AsyncSession, user: User, job_id: str) -> Transcriptio
 
 
 async def _create_job(
-    session: AsyncSession, user: User, file_name: str, mime: str, path: Path, source: str, translate_to: str | None
+    session: AsyncSession, user: User, file_name: str, mime: str, path: Path | None, source: str,
+    translate_to: str | None, source_url: str | None = None,
 ) -> Transcription:
     s = get_settings()
     row = Transcription(
         user_id=user.id,
         file_name=file_name[:500],
         mime_type=mime,
-        media_path=str(path),
+        media_path=str(path) if path else None,
+        source_url=source_url,
         source=source,
         engine=s.engine,
         translate_to=(translate_to or None),
@@ -132,43 +134,13 @@ async def from_url(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Server-side download — fixes the browser CORS problem of the old client-only app."""
-    s = get_settings()
-    await asyncio.to_thread(_assert_public_host, body.url)
-    dest = s.storage_dir / "media" / str(uuid.uuid4())
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    limit = s.max_upload_mb * 1024 * 1024
-    try:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=60) as client:
-            async with client.stream("GET", body.url) as resp:
-                if resp.status_code != 200:
-                    raise HTTPException(400, f"Remote server answered HTTP {resp.status_code}")
-                mime = resp.headers.get("content-type", "").split(";")[0].strip()
-                if not _allowed(mime):
-                    raise HTTPException(
-                        415,
-                        f"URL is not a direct media file ({mime or 'unknown type'}). "
-                        "Streaming pages like YouTube are not supported — download the audio first.",
-                    )
-                written = 0
-                with dest.open("wb") as fh:
-                    async for chunk in resp.aiter_bytes(1024 * 1024):
-                        written += len(chunk)
-                        if written > limit:
-                            raise HTTPException(413, f"Remote file exceeds {s.max_upload_mb} MB")
-                        fh.write(chunk)
-    except HTTPException:
-        dest.unlink(missing_ok=True)
-        raise
-    except httpx.HTTPError as e:
-        dest.unlink(missing_ok=True)
-        raise HTTPException(400, f"Could not download: {e}") from e
-
-    name = Path(urlparse(body.url).path).name or "remote-media"
-    ext = mimetypes.guess_extension(mime) or ""
-    final = dest.with_suffix(ext)
-    shutil.move(dest, final)
-    row = await _create_job(session, user, name, mime, final, "url", body.translate_to)
+    """Queue a link from (almost) any platform. The worker downloads it with yt-dlp — or, for a
+    public YouTube video the platform won't let us download, hands the link straight to Gemini."""
+    url = body.url.strip()
+    await asyncio.to_thread(_assert_public_host, url)
+    parsed = urlparse(url)
+    name = (parsed.hostname or "link") + (parsed.path if len(parsed.path) > 1 else "")
+    row = await _create_job(session, user, name[:200], "video/mp4", None, "url", body.translate_to, source_url=url)
     return _to_out(row)
 
 
@@ -293,7 +265,9 @@ async def update_segments(
     """Save edits from the subtitle editor."""
     row = await _owned(session, user, job_id)
     row.segments = [seg.model_dump() for seg in sorted(body.segments, key=lambda x: x.start)]
-    row.speaker_count = len({s["speaker"] for s in row.segments}) or row.speaker_count
+    if body.speakers is not None:
+        row.speakers = [sp.model_dump() for sp in body.speakers]
+    row.speaker_count = len({s["speaker"] for s in row.segments if s.get("type") != "event"}) or row.speaker_count
     await session.commit()
     return _to_out(row)
 
@@ -301,8 +275,8 @@ async def update_segments(
 @router.post("/{job_id}/retry", response_model=TranscriptionOut)
 async def retry(job_id: str, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     row = await _owned(session, user, job_id)
-    if row.status != "failed" or not row.media_path:
-        raise HTTPException(400, "Only failed jobs with stored media can be retried")
+    if row.status != "failed" or not (row.media_path or row.source_url):
+        raise HTTPException(400, "Only failed jobs with stored media or a link can be retried")
     row.status, row.progress, row.error, row.message = "queued", 0, None, "Waiting in queue…"
     await session.commit()
     await enqueue_transcription(row.id)
@@ -314,6 +288,8 @@ async def delete(job_id: str, user: User = Depends(get_current_user), session: A
     row = await _owned(session, user, job_id)
     if row.media_path:
         Path(row.media_path).unlink(missing_ok=True)
-    shutil.rmtree(get_settings().storage_dir / "tts" / row.id, ignore_errors=True)
+    storage = get_settings().storage_dir
+    for sub in ("tts", "voices", "media"):
+        shutil.rmtree(storage / sub / row.id, ignore_errors=True)  # media/<id>/ holds URL downloads
     await session.delete(row)
     await session.commit()

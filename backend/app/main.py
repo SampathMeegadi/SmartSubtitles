@@ -10,7 +10,9 @@ from slowapi.errors import RateLimitExceeded
 from .config import get_settings
 from .db import create_all
 from .ratelimit import limiter
-from .routers import auth, speech, transcriptions
+from .routers import auth, transcriptions
+from .routers import speech as speech_router
+from .services import local_voice, media, speech
 from .workers.queue import close_queue
 
 logging.basicConfig(level=logging.INFO)
@@ -54,7 +56,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(transcriptions.router)
-app.include_router(speech.router)
+app.include_router(speech_router.router)
 
 
 @app.get("/api/health")
@@ -67,4 +69,10 @@ async def health():
         "model": s.gemini_model,
         "tts_model": s.gemini_tts_model,
         "gemini_configured": bool(s.gemini_api_key),
+        "features": {
+            "url_downloads": True,
+            "ffmpeg": media.has_ffmpeg(),
+            "voice_cloning": local_voice.cloning_available(),
+            "tts_providers": [p for p in s.tts_providers.split(",") if speech.configured(p.strip())],
+        },
     }

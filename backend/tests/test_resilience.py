@@ -62,3 +62,53 @@ def test_access_log_redacts_query_auth():
     rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s "%s"', ("1.2.3.4", "GET /x?token=abc.def&kind=n"), None)
     _RedactQueryAuth().filter(rec)
     assert rec.getMessage() == '1.2.3.4 "GET /x?token=[redacted]&kind=n"'
+
+
+async def test_network_errors_retry_then_explain_without_model_hopping(monkeypatch):
+    monkeypatch.setattr(gemini.asyncio, "sleep", lambda *_: _noop())
+    calls = []
+
+    class Net:
+        async def generate_content(self, model, contents, config):
+            calls.append(model)
+            raise OSError("getaddrinfo failed")
+
+    client = type("C", (), {})()
+    client.aio = type("A", (), {})()
+    client.aio.models = Net()
+    try:
+        await gemini._generate_with_fallback(client, ["a", "b"], "x", None)
+    except gemini.AIBusyError:
+        raise AssertionError("network failure must not look like an overloaded model")
+    except gemini.AIUserError as e:
+        assert "network" in str(e)
+    assert calls == ["a"] * 2  # retried on the same model, no fallback hop
+
+
+async def test_daily_quota_skips_retries_and_moves_to_next_model(monkeypatch):
+    monkeypatch.setattr(gemini.asyncio, "sleep", lambda *_: _noop())
+    calls = []
+
+    class Q:
+        async def generate_content(self, model, contents, config):
+            calls.append(model)
+            if model == "a":
+                raise errors.APIError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                                      "message": "quota GenerateRequestsPerDayPerProjectPerModel-FreeTier"}})
+            return "ok"
+
+    client = type("C", (), {})()
+    client.aio = type("A", (), {})()
+    client.aio.models = Q()
+    assert await gemini._generate_with_fallback(client, ["a", "b"], "x", None) == "ok"
+    assert calls == ["a", "b"]  # exactly one call to the exhausted model
+
+
+def test_quota_error_opens_breaker_for_an_hour():
+    from app.services import breaker
+
+    breaker.reset()
+    breaker.record_failure("gemini", gemini.AIQuotaError(gemini.QUOTA_MESSAGE))
+    assert not breaker.available("gemini")
+    assert breaker._open_until["gemini"] - __import__("time").monotonic() > 3000
+    breaker.reset()

@@ -13,6 +13,12 @@ export function timestamp(seconds: number, sep: ',' | '.'): string {
 export const clock = (seconds: number) => timestamp(seconds, '.').slice(3, 8); // mm:ss
 
 export function cueText(seg: Segment, kind: SubtitleKind): string {
+  if (seg.type === 'event') return seg.native || `[${seg.event ?? 'sound'}]`;
+  const body = plainText(seg, kind);
+  return seg.type === 'lyrics' && body ? `♪ ${body} ♪` : body;
+}
+
+function plainText(seg: Segment, kind: SubtitleKind): string {
   if (kind === 'roman') return seg.roman || seg.native;
   if (kind === 'translation') return seg.translation || seg.roman || seg.native;
   if (kind === 'dual') return [seg.native, seg.roman].filter(Boolean).join('\n');

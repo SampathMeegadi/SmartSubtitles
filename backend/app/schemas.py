@@ -23,6 +23,14 @@ class UserOut(BaseModel):
 
 
 # ---------- Transcription ----------
+Emotion = Literal["neutral", "happy", "sad", "angry", "excited", "fearful", "surprised", "calm", "loving", "disgusted"]
+SegmentType = Literal["speech", "lyrics", "event"]
+Gender = Literal["male", "female", "unknown"]
+EMOTIONS: tuple[str, ...] = Emotion.__args__  # type: ignore[attr-defined]
+EVENTS = ("music", "laughter", "crying", "applause", "cheering", "silence", "noise", "singing",
+          "sigh", "cough", "screaming", "breathing", "footsteps", "door", "phone", "other")
+
+
 class Segment(BaseModel):
     id: int
     speaker: str
@@ -31,6 +39,16 @@ class Segment(BaseModel):
     native: str
     roman: str = ""
     translation: str | None = None
+    # speech = spoken words; lyrics = sung words (shown as ♪ … ♪, never re-voiced);
+    # event = non-speech sound like [laughter] (shown in subtitles, silent in the dub)
+    type: SegmentType = "speech"
+    emotion: Emotion = "neutral"
+    event: str | None = None
+
+
+class Speaker(BaseModel):
+    label: str
+    gender: Gender = "unknown"
 
 
 class TranscriptionSummary(BaseModel):
@@ -53,11 +71,19 @@ class TranscriptionOut(TranscriptionSummary):
     confidence: float | None
     speaker_count: int | None
     segments: list[Segment]
+    speakers: list[Speaker] = []
+    source_url: str | None = None
+    clone_consent: bool = False
     has_media: bool = False
 
 
 class SegmentsPatch(BaseModel):
     segments: list[Segment]
+    speakers: list[Speaker] | None = None  # editor can correct a wrongly detected gender
+
+
+class CloneConsentIn(BaseModel):
+    confirm: bool = Field(description="I own this voice or have permission to recreate it")
 
 
 class FromUrlIn(BaseModel):

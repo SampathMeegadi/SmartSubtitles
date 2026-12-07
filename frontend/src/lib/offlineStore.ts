@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { Segment } from './types';
+import type { Gender, Segment } from './types';
 
 /** Results produced offline (browser Whisper), kept locally until they can be synced to the account. */
 export interface OfflineResult {
@@ -7,6 +7,7 @@ export interface OfflineResult {
   file_name: string;
   detected_language: string | null;
   segments: Segment[];
+  gender?: Gender;
   created_at: string;
   synced: boolean;
 }

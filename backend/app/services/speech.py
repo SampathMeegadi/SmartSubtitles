@@ -1,21 +1,39 @@
-"""Text-to-speech provider chain: Gemini TTS (best quality) → Edge TTS (free, no key).
+"""Text-to-speech provider chain with gender-matched voices, emotion and optional voice cloning.
 
-Every provider returns the same thing — 16-bit mono PCM at SAMPLE_RATE — so the caller (cache,
-per-line playback, time-aligned dub builder) never needs to know which one answered.
-Order is configurable with TTS_PROVIDERS, e.g. "edge" alone for a fully free setup.
+Default order (TTS_PROVIDERS):  gemini → parler → openai → elevenlabs → edge
+  gemini      Gemini TTS (model fallback chain inside)       emotion ✓  free tier
+  parler      AI4Bharat Indic Parler-TTS on the local GPU    emotion ✓  free, optional install
+  openai      any OpenAI-compatible /audio/speech endpoint   emotion ✓  paid, only with a key
+              (OpenAI, OpenRouter, Groq …)
+  elevenlabs  ElevenLabs v3 audio tags                       emotion ✓  free allowance, only with a key
+  edge        Microsoft Edge voices, prosody approximation   emotion ~  free, no key
+
+Routing rules
+* Neutral lines go to Edge first — it sounds just as good there and saves emotional quota.
+* Providers that are out of quota/overloaded are skipped for a cooldown (services/breaker.py).
+* An emotional line that could only be voiced by Edge is marked `degraded`; it is re-generated
+  with a real emotional voice later (routers/speech.py: upgrade).
+* Cloning is a post-process: whatever voice answered is re-colored to the original speaker.
+
+All providers return 16-bit mono PCM at SAMPLE_RATE, so one dub can mix them.
 """
 
 import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
 
 from ..config import get_settings
-from . import gemini
+from . import breaker, gemini, local_voice
 from .transliteration import detect_script
+from .voice_style import ELEVENLABS_VOICES, GEMINI_VOICES, OPENAI_VOICES, VoiceSpec
 
 log = logging.getLogger(__name__)
 
-SAMPLE_RATE = gemini.TTS_SAMPLE_RATE  # 24 kHz — Edge output is resampled to match
+SAMPLE_RATE = gemini.TTS_SAMPLE_RATE  # 24 kHz
 
-# language -> (female voice, male voice). Alternating by speaker gives a multi-voice dub.
+# language -> (female voice, male voice)
 EDGE_VOICES: dict[str, tuple[str, str]] = {
     "telugu": ("te-IN-ShrutiNeural", "te-IN-MohanNeural"),
     "hindi": ("hi-IN-SwaraNeural", "hi-IN-MadhurNeural"),
@@ -35,8 +53,16 @@ EDGE_VOICES: dict[str, tuple[str, str]] = {
     "chinese": ("zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"),
     "arabic": ("ar-SA-ZariyahNeural", "ar-SA-HamedNeural"),
 }
-# Script-based detection can't tell Hindi from Marathi (both Devanagari) — the hint wins when given.
 _SCRIPT_TO_LANG = {"Hindi/Marathi/Sanskrit": "hindi", "Punjabi": "hindi", "Odia": "hindi"}
+EMOTION_CAPABLE = ("gemini", "parler", "openai", "elevenlabs")
+
+
+@dataclass
+class SpeechResult:
+    pcm: bytes
+    provider: str
+    degraded: bool = False  # emotional line that only got Edge's prosody approximation
+    cloned: bool = False
 
 
 def resolve_language(text: str, hint: str | None) -> str:
@@ -53,48 +79,126 @@ def resolve_language(text: str, hint: str | None) -> str:
     return "english"
 
 
-def edge_voice(language: str, variant: int = 0) -> str:
+def edge_voice(language: str, gender: str = "female") -> str:
     female, male = EDGE_VOICES.get(language, EDGE_VOICES["english"])
-    return female if variant % 2 == 0 else male
+    return male if gender == "male" else female
 
 
-async def _edge(text: str, language: str, variant: int) -> bytes:
-    import edge_tts
+def _decode_mp3(data: bytes) -> bytes:
     import miniaudio
 
-    voice = edge_voice(language, variant)
+    decoded = miniaudio.decode(data, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1,
+                               sample_rate=SAMPLE_RATE)
+    return decoded.samples.tobytes()
+
+
+# ------------------------------------------------------------------ providers
+async def _gemini(text: str, lang: str, v: VoiceSpec) -> bytes:
+    return await gemini.synthesize_speech(text, v.pick(GEMINI_VOICES), v.gemini_style())
+
+
+async def _parler(text: str, lang: str, v: VoiceSpec) -> bytes:
+    return await local_voice.parler_synthesize(text, v.parler_description(), SAMPLE_RATE)
+
+
+async def _openai(text: str, lang: str, v: VoiceSpec) -> bytes:
+    s = get_settings()
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(
+            f"{s.tts_openai_base_url.rstrip('/')}/audio/speech",
+            headers={"Authorization": f"Bearer {s.tts_openai_api_key}"},
+            json={"model": s.tts_openai_model, "input": text, "voice": v.pick(OPENAI_VOICES),
+                  "instructions": v.openai_instructions(), "response_format": "mp3"},
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"{r.status_code} {r.text[:200]}")
+    return _decode_mp3(r.content)
+
+
+async def _elevenlabs(text: str, lang: str, v: VoiceSpec) -> bytes:
+    s = get_settings()
+    voices = dict(ELEVENLABS_VOICES)
+    if s.elevenlabs_voice_female:
+        voices["female"] = [s.elevenlabs_voice_female]
+    if s.elevenlabs_voice_male:
+        voices["male"] = [s.elevenlabs_voice_male]
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{v.pick(voices)}?output_format=mp3_44100_128",
+            headers={"xi-api-key": s.elevenlabs_api_key},
+            json={"text": v.eleven_text(text), "model_id": s.elevenlabs_model},
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"{r.status_code} {r.text[:200]}")
+    return _decode_mp3(r.content)
+
+
+async def _edge(text: str, lang: str, v: VoiceSpec) -> bytes:
+    import edge_tts
+
     mp3 = bytearray()
-    async for chunk in edge_tts.Communicate(text, voice).stream():
+    async for chunk in edge_tts.Communicate(text, edge_voice(lang, v.gender), **v.edge_prosody()).stream():
         if chunk["type"] == "audio":
             mp3.extend(chunk["data"])
     if not mp3:
         raise gemini.AIUserError("Edge TTS returned no audio.")
-    # MP3 -> 24 kHz mono s16 PCM, same format as Gemini, so dub tracks can mix providers
-    decoded = miniaudio.decode(
-        bytes(mp3), output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=SAMPLE_RATE
-    )
-    return decoded.samples.tobytes()
+    return _decode_mp3(bytes(mp3))
+
+
+PROVIDERS = {"gemini": _gemini, "parler": _parler, "openai": _openai, "elevenlabs": _elevenlabs, "edge": _edge}
+
+
+def configured(name: str) -> bool:
+    """Is this provider usable at all on this server (installed / has a key)?"""
+    s = get_settings()
+    return {
+        "gemini": bool(s.gemini_api_key),
+        "parler": local_voice.parler_available(),
+        "openai": bool(s.tts_openai_api_key and s.tts_openai_base_url),
+        "elevenlabs": bool(s.elevenlabs_api_key),
+        "edge": True,
+    }.get(name, False)
+
+
+def provider_order(v: VoiceSpec, emotional_only: bool = False) -> list[str]:
+    s = get_settings()
+    order = [p.strip() for p in s.tts_providers.split(",") if p.strip() in PROVIDERS]
+    if emotional_only:
+        order = [p for p in order if p in EMOTION_CAPABLE]
+    elif s.emotion_routing and not v.emotional and "edge" in order:
+        order = ["edge"] + [p for p in order if p != "edge"]  # neutral: free voice first, save quota
+    return [p for p in order if configured(p)]
 
 
 async def synthesize(
     text: str,
     language: str | None = None,
-    variant: int = 0,
-    gemini_voice: str | None = None,
-    style: str | None = None,
-) -> tuple[bytes, str]:
-    """-> (pcm, provider name). Tries each configured provider until one succeeds."""
-    providers = [p.strip() for p in get_settings().tts_providers.split(",") if p.strip()]
+    voice: VoiceSpec | None = None,
+    clone_reference: Path | None = None,
+    emotional_only: bool = False,
+) -> SpeechResult:
+    """Speak `text`. Tries providers in order; optionally re-colors the result to a cloned voice."""
+    v = voice or VoiceSpec()
     lang = resolve_language(text, language)
     errors: list[str] = []
-    for provider in providers:
+    for name in provider_order(v, emotional_only):
+        if not breaker.available(name):
+            errors.append(f"{name}: cooling down")
+            continue
         try:
-            if provider == "gemini":
-                return await gemini.synthesize_speech(text, gemini_voice, style), "gemini"
-            if provider == "edge":
-                return await _edge(text, lang, variant), "edge"
-            log.warning("Unknown TTS provider %r ignored", provider)
+            pcm = await PROVIDERS[name](text, lang, v)
         except Exception as e:  # quota, overload, network: fall through to the next provider
-            log.warning("TTS provider %s failed: %s", provider, e)
-            errors.append(f"{provider}: {e}")
+            breaker.record_failure(name, e)
+            log.warning("TTS provider %s failed: %s", name, e)
+            errors.append(f"{name}: {e}")
+            continue
+        breaker.record_success(name)
+        result = SpeechResult(pcm, name, degraded=(name == "edge" and v.emotional))
+        if clone_reference is not None:
+            try:
+                result.pcm = await local_voice.clone_voice(pcm, SAMPLE_RATE, clone_reference)
+                result.cloned = True
+            except Exception as e:  # keep the gender-matched voice rather than failing the line
+                log.warning("Voice cloning failed, keeping %s voice: %s", name, e)
+        return result
     raise gemini.AIUserError("All speech providers failed. " + " | ".join(errors)[:400])

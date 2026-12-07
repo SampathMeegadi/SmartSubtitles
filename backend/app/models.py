@@ -52,6 +52,12 @@ class Transcription(Base):
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     speaker_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     segments: Mapped[list] = mapped_column(JSON, default=list)
+    # [{"label": "Speaker 1", "gender": "male|female|unknown"}] — see schemas.Speaker
+    speakers: Mapped[list] = mapped_column(JSON, default=list)
+    # original link for URL jobs: the worker downloads it (yt-dlp) or hands YouTube straight to Gemini
+    source_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    # voice cloning is only allowed after the user confirms they have the right to use the voice
+    clone_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)

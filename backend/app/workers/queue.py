@@ -6,7 +6,7 @@ Run the worker with:  arq app.workers.queue.WorkerSettings
 import asyncio
 import logging
 
-from arq import create_pool
+from arq import create_pool, cron
 from arq.connections import ArqRedis, RedisSettings
 
 from ..config import get_settings
@@ -40,6 +40,15 @@ async def run_transcription(ctx, job_id: str) -> None:
     await process_transcription(job_id)
 
 
+async def upgrade_degraded_speech(ctx) -> None:
+    """Hourly: re-voice lines that fell back to Edge once an emotional provider has quota again."""
+    from ..routers.speech import upgrade_all_degraded
+
+    n = await upgrade_all_degraded()
+    if n:
+        log.info("Upgraded %d degraded speech clips", n)
+
+
 async def _startup(ctx) -> None:
     from ..db import create_all
 
@@ -50,6 +59,7 @@ async def _startup(ctx) -> None:
 
 class WorkerSettings:
     functions = [run_transcription]
+    cron_jobs = [cron(upgrade_degraded_speech, minute=17)]  # once an hour
     on_startup = _startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 4

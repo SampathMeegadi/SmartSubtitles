@@ -2,11 +2,13 @@
 
 **Hear it. Read it. Say it.** A full-stack multilingual speech platform. Upload or record audio, video, images or PDFs in any language and get:
 
-- a **speaker-labelled, timestamped transcript** in the native script
+- a **speaker-labelled, timestamped transcript** in the native script, with each speaker's **voice gender** and each line's **emotion** (angry, sad, excited …)
+- **sound events** like `[music]`, `[laughter]`, `[crying]` written into the transcript without inventing words, and sung parts shown as `♪ lyrics ♪`
 - a **phonetic romanization** in plain English letters (`నువ్వు ఏం చేస్తున్నావ్` → `nuvvu em chestunnaav`)
 - an optional **translation**
 - real **SRT / VTT subtitles** and a **synced player** with karaoke-style captions and an inline editor
-- **audio → audio**: hear any line spoken by an AI voice, or export a **time-aligned dubbed track** in another language, with a different voice per speaker
+- **audio → audio**: hear any line spoken by an AI voice, or export a **time-aligned dubbed track** in another language. Male speakers get male voices, female speakers female voices, each line keeps its emotion, sound events stay silent, and you can optionally **clone the original voices** (with consent)
+- links from **YouTube, Instagram, X, Vimeo, SoundCloud and 1,000+ sites** (yt-dlp); private, login-only, DRM, live and playlist links are refused with a clear message
 - a fully **offline mode**: Whisper running in the browser (WebGPU/WASM), on-device romanization, auto-sync when back online
 
 ---
@@ -52,6 +54,10 @@ flowchart LR
 | Progress in DB + **SSE** | Works regardless of which process runs the job, and the browser doesn't poll. |
 | Rule-based romanizer (Python + TS, identical output) | Works offline, repairs AI output, and is benchmarked at a 3.8% CER. |
 | **Speech provider chain**: Gemini TTS → Edge TTS (free, no key) → MMS-TTS in the browser → device voice | Rate limits and quotas are per provider, so a chain keeps audio working when one is busy or exhausted. All providers are normalized to 24 kHz PCM, so one dub can mix them. |
+| **One Gemini call** returns transcript, speaker genders, per-line emotion and sound events | No extra models or requests; a pitch-based estimate fills in when the AI is unsure. |
+| **Emotion-aware voice chain** Gemini → Indic Parler-TTS (local GPU) → OpenAI-compatible → ElevenLabs → Edge | Neutral lines go to free Edge first to save quota. Exhausted providers are skipped for an hour (circuit breaker). Lines that only got Edge's approximate emotion are re-voiced later by an hourly job. |
+| **Voice cloning as a post-process** (OpenVoice V2 tone-color converter) | Works on top of any provider and any language. It needs explicit consent per transcription, and revoking consent deletes the voice samples. |
+| **yt-dlp in the worker, Gemini-direct for blocked YouTube** | Long downloads don't block the API. When YouTube blocks the server with a bot check, Gemini watches the public URL itself. |
 | Whisper in a **Web Worker** with WebGPU | The UI never freezes; inference is 10–20× faster on GPU-capable browsers. |
 | SSRF guard on URL import | Server-side downloads refuse private/loopback addresses. |
 
@@ -61,6 +67,8 @@ flowchart LR
 
 **Frontend:** React 19, TypeScript, Vite 7, Tailwind CSS v4, React Router 7, `@huggingface/transformers` (Whisper/ONNX Runtime Web), vite-plugin-pwa (Workbox), Vitest, Playwright
 **Backend:** FastAPI, SQLAlchemy 2 (async), Alembic, PostgreSQL (SQLite for dev), ARQ + Redis, google-genai (Gemini 3.8 Flash and Flash TTS), edge-tts + miniaudio (free TTS fallback), slowapi, PyJWT, bcrypt, indic-transliteration, jiwer
+**Links:** yt-dlp + ffmpeg
+**Optional GPU voice stack:** PyTorch (CUDA), AI4Bharat Indic Parler-TTS, OpenVoice V2. See `backend/requirements-voice.txt`
 **Optional local engine:** faster-whisper, pyannote.audio (speaker diarization)
 **CI:** GitHub Actions: lint, tests on PostgreSQL, migration up/down check, romanization benchmark, typecheck, build, Playwright e2e
 
@@ -68,7 +76,7 @@ flowchart LR
 
 ## Run it locally
 
-Prerequisites: Python 3.11+, Node 20+. Optional: PostgreSQL and Redis (on Windows use [Memurai](https://www.memurai.com/), or the hosted Neon/Upstash free tiers).
+Prerequisites: Python 3.11+, Node 20+, ffmpeg (`winget install Gyan.FFmpeg`). Optional: PostgreSQL and Redis (on Windows use [Memurai](https://www.memurai.com/), or the hosted Neon/Upstash free tiers).
 
 ```bash
 # 1. API key — put it in the repo-root .env.local (git-ignored)

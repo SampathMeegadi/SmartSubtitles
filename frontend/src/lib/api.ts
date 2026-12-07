@@ -1,4 +1,10 @@
-import type { Segment, Transcription, TranscriptionSummary } from './types';
+import type { Segment, Speaker, Transcription, TranscriptionSummary } from './types';
+
+export type VoiceMode = 'gender' | 'clone';
+export interface Health {
+  status: string; model: string; tts_model: string; engine: string;
+  features: { url_downloads: boolean; ffmpeg: boolean; voice_cloning: boolean; tts_providers: string[] };
+}
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 const TOKEN_KEY = 'ss_token';
@@ -64,7 +70,7 @@ export const api = {
       body: new URLSearchParams({ username: email, password }),
     }),
   me: () => request<{ id: string; email: string }>('/api/auth/me'),
-  health: () => request<{ status: string; model: string; tts_model: string; engine: string }>('/api/health'),
+  health: () => request<Health>('/api/health'),
 
   upload: (file: File, translateTo: string, source: 'upload' | 'record') => {
     const fd = new FormData();
@@ -83,21 +89,30 @@ export const api = {
 
   list: () => request<TranscriptionSummary[]>('/api/transcriptions'),
   get: (id: string) => request<Transcription>(`/api/transcriptions/${id}`),
-  saveSegments: (id: string, segments: Segment[]) =>
-    request<Transcription>(`/api/transcriptions/${id}/segments`, { method: 'PATCH', body: JSON.stringify({ segments }) }),
+  saveSegments: (id: string, segments: Segment[], speakers?: Speaker[]) =>
+    request<Transcription>(`/api/transcriptions/${id}/segments`, { method: 'PATCH', body: JSON.stringify({ segments, speakers }) }),
+  setCloneConsent: (id: string) =>
+    request<{ clone_consent: boolean }>(`/api/transcriptions/${id}/clone-consent`, { method: 'POST', body: JSON.stringify({ confirm: true }) }),
+  revokeCloneConsent: (id: string) => request<void>(`/api/transcriptions/${id}/clone-consent`, { method: 'DELETE' }),
+  upgradeSpeech: (id: string) => request<{ upgraded: number; remaining: number }>(`/api/transcriptions/${id}/speech/upgrade`, { method: 'POST' }),
   retry: (id: string) => request<Transcription>(`/api/transcriptions/${id}/retry`, { method: 'POST' }),
   remove: (id: string) => request<void>(`/api/transcriptions/${id}`, { method: 'DELETE' }),
 
-  segmentSpeech: (id: string, segId: number, kind: 'native' | 'translation') =>
-    request<Blob>(`/api/transcriptions/${id}/segments/${segId}/speech?kind=${kind}`),
+  segmentSpeech: (id: string, segId: number, kind: 'native' | 'translation', mode: VoiceMode = 'gender') =>
+    request<Blob>(`/api/transcriptions/${id}/segments/${segId}/speech?kind=${kind}&voice_mode=${mode}`),
   /** Full dubbed WAV + which TTS provider(s) produced it (gemini / edge). */
-  dub: async (id: string, kind: 'native' | 'translation') => {
-    const res = await fetch(authedUrl(`/api/transcriptions/${id}/dub`, { kind }));
+  dub: async (id: string, kind: 'native' | 'translation', mode: VoiceMode = 'gender') => {
+    const res = await fetch(authedUrl(`/api/transcriptions/${id}/dub`, { kind, voice_mode: mode }));
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new ApiError(res.status, typeof body.detail === 'string' ? body.detail : `Dub failed (${res.status})`);
     }
-    return { blob: await res.blob(), provider: res.headers.get('X-TTS-Provider') ?? 'unknown' };
+    return {
+      blob: await res.blob(),
+      provider: res.headers.get('X-TTS-Provider') ?? 'unknown',
+      degraded: Number(res.headers.get('X-Degraded-Lines') ?? 0),
+      cloned: Number(res.headers.get('X-Cloned-Lines') ?? 0),
+    };
   },
   tts: (text: string, style?: string) =>
     request<Blob>('/api/tts', { method: 'POST', body: JSON.stringify({ text, style }) }),

@@ -1,0 +1,24 @@
+# Optional GPU voice stack: voice cloning (OpenVoice V2 tone-color converter) and
+# emotional Indic TTS (AI4Bharat Indic Parler-TTS). Without these the app still works:
+# it uses gender-matched voices and the Gemini -> Edge chain.
+#
+# 1) PyTorch with CUDA (pick the index that matches your driver; CPU also works, slowly):
+#    pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+# 2) pip install -r requirements-voice.txt
+# 3) OpenVoice itself pins ancient numpy/librosa, so install it WITHOUT its deps:
+#    pip install --no-deps git+https://github.com/myshell-ai/OpenVoice.git
+# 4) Indic Parler-TTS is gated: accept the terms at https://huggingface.co/ai4bharat/indic-parler-tts
+#    and put HF_TOKEN=<your token> in backend/.env
+-r requirements.txt
+librosa>=0.10
+soundfile>=0.12
+huggingface_hub>=0.26
+git+https://github.com/huggingface/parler-tts.git
+# OpenVoice's own imports (installed with --no-deps, so list what its converter actually needs)
+wavmark          # inaudible "AI-generated" watermark on every cloned clip
+inflect
+Unidecode
+eng_to_ipa
+pypinyin
+jieba
+cn2an

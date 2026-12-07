@@ -68,10 +68,10 @@ export default function HomePage() {
           <Recorder onRecorded={(f) => run(() => api.upload(f, translateTo, 'record'))} />
         ) : (
           <form className="flex min-h-48 flex-col justify-center gap-3" onSubmit={(e) => { e.preventDefault(); run(() => api.fromUrl(url, translateTo)); }}>
-            <input className="input" type="url" required placeholder="https://example.com/interview.mp3" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <input className="input" type="url" required placeholder="https://www.youtube.com/watch?v=… or any media link" value={url} onChange={(e) => setUrl(e.target.value)} />
             <p className="text-xs text-slate-500">
-              Direct links to audio, video, image or PDF files. The server downloads them for you, so there are no browser CORS issues.
-              Streaming pages such as YouTube aren't supported.
+              Links from YouTube, Instagram, X, Facebook, Vimeo, SoundCloud and 1,000+ other sites, or a direct media file.
+              Private, login-only, DRM-protected, live and playlist links aren't supported.
             </p>
             <button className="btn-primary self-start">Transcribe URL</button>
           </form>

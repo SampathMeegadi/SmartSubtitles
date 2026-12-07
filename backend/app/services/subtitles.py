@@ -19,6 +19,13 @@ def _ts(seconds: float, sep: str) -> str:
 
 
 def _text(seg: Any, kind: Kind) -> str:
+    if _get(seg, "type") == "event":  # [laughter], [music] — same tag in every subtitle language
+        return (_get(seg, "native") or f"[{_get(seg, 'event') or 'sound'}]").strip()
+    body = _plain_text(seg, kind)
+    return f"♪ {body} ♪" if _get(seg, "type") == "lyrics" and body else body
+
+
+def _plain_text(seg: Any, kind: Kind) -> str:
     native = (_get(seg, "native") or "").strip()
     roman = (_get(seg, "roman") or "").strip()
     translation = (_get(seg, "translation") or "").strip()

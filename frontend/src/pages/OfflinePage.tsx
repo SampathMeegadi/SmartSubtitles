@@ -28,7 +28,7 @@ export default function OfflinePage() {
     abort.current = new AbortController();
     try {
       const out = await transcribeOffline(file, (pct, msg) => setProgress({ pct, msg }), abort.current.signal);
-      const saved = offlineStore.add({ file_name: file.name, detected_language: out.detected_language, segments: out.segments });
+      const saved = offlineStore.add({ file_name: file.name, detected_language: out.detected_language, segments: out.segments, gender: out.gender });
       setOpen(saved.localId);
     } catch (e) {
       if ((e as Error).name !== 'AbortError') setError((e as Error).message);
@@ -78,6 +78,7 @@ export default function OfflinePage() {
           {open === r.localId && (
             <div className="mt-3">
               <SegmentList segments={r.segments} active={-1} editing={false} timed idPrefix={r.localId} languages={{ native: r.detected_language }}
+                speakers={[{ label: 'Speaker 1', gender: r.gender ?? 'unknown' }]}
                 onSeek={() => {}} onChange={() => {}} />
             </div>
           )}

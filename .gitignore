@@ -112,3 +112,10 @@ __pycache__/
 frontend/playwright-report/
 frontend/test-results/
 frontend/dev-dist/
+
+### Local media files (often copyrighted; keep them out of git) ###
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm

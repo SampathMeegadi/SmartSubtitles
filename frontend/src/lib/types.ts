@@ -1,3 +1,7 @@
+export type Emotion =
+  | 'neutral' | 'happy' | 'sad' | 'angry' | 'excited' | 'fearful' | 'surprised' | 'calm' | 'loving' | 'disgusted';
+export type Gender = 'male' | 'female' | 'unknown';
+
 export interface Segment {
   id: number;
   speaker: string;
@@ -6,6 +10,15 @@ export interface Segment {
   native: string;
   roman: string;
   translation?: string | null;
+  /** speech = words; lyrics = sung (shown ♪ … ♪, never re-voiced); event = [laughter], [music] … */
+  type?: 'speech' | 'lyrics' | 'event';
+  emotion?: Emotion;
+  event?: string | null;
+}
+
+export interface Speaker {
+  label: string;
+  gender: Gender;
 }
 
 export type JobStatus = 'queued' | 'processing' | 'done' | 'failed';
@@ -29,6 +42,9 @@ export interface Transcription extends TranscriptionSummary {
   confidence: number | null;
   speaker_count: number | null;
   segments: Segment[];
+  speakers: Speaker[];
+  source_url: string | null;
+  clone_consent: boolean;
   has_media: boolean;
 }
 

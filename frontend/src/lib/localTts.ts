@@ -38,6 +38,18 @@ export function lineLanguage(text: string, hint?: string | null): string {
 }
 
 export const bcp47 = (language: string) => BCP47[language];
+
+// OS voices carry no gender field; their names usually reveal it ("Microsoft Ravi", "Google हिन्दी" …).
+const MALE_HINT = /\b(male|man|ravi|hemant|madhur|mohan|valluvar|prabhat|david|mark|guy|daniel|alex|fred|george|james)\b/i;
+const FEMALE_HINT = /\b(female|woman|heera|kalpana|swara|shruti|pallavi|neerja|zira|hazel|susan|samantha|victoria|karen|moira|tessa|veena)\b/i;
+
+export function pickOsVoice(lang: string | undefined, gender: string): SpeechSynthesisVoice | null {
+  if (typeof speechSynthesis === 'undefined') return null;
+  const voices = speechSynthesis.getVoices().filter((v) => !lang || v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+  if (!voices.length) return null;
+  const want = gender === 'male' ? MALE_HINT : gender === 'female' ? FEMALE_HINT : null;
+  return (want && voices.find((v) => want.test(v.name))) || voices[0];
+}
 export const hasOfflineVoice = (language: string) => language in MMS_MODELS;
 
 let worker: Worker | null = null;

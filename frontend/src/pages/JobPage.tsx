@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import SegmentList from '../components/SegmentList';
 import SyncedPlayer, { type PlayerHandle } from '../components/SyncedPlayer';
+import VoicePanel from '../components/VoicePanel';
 import { ErrorBox, ProgressBar } from '../components/ui';
 import { useJobEvents } from '../hooks';
-import { api, authedUrl } from '../lib/api';
-import { activeIndex, download } from '../lib/subtitles';
-import type { Segment, SubtitleKind, Transcription } from '../lib/types';
+import { api, authedUrl, type VoiceMode } from '../lib/api';
+import { activeIndex } from '../lib/subtitles';
+import type { Gender, Segment, Speaker, SubtitleKind, Transcription } from '../lib/types';
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -18,7 +19,9 @@ export default function JobPage() {
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState<SubtitleKind>('dual');
   const [time, setTime] = useState(0);
-  const [dub, setDub] = useState<{ busy: boolean; url?: string; kind?: string; provider?: string; error?: string }>({ busy: false });
+  const [speakers, setSpeakers] = useState<Speaker[]>([]);
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>('gender');
+  const [cloningAvailable, setCloningAvailable] = useState(false);
   const player = useRef<PlayerHandle>(null);
 
   const load = useCallback(async () => {
@@ -27,12 +30,14 @@ export default function JobPage() {
       const j = await api.get(id);
       setJob(j);
       setSegments(j.segments);
+      setSpeakers(j.speakers ?? []);
       setDirty(false);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { api.health().then((h) => setCloningAvailable(h.features?.voice_cloning ?? false)).catch(() => {}); }, []);
 
   const running = job?.status === 'queued' || job?.status === 'processing';
   const live = useJobEvents(id, running, load);
@@ -45,7 +50,7 @@ export default function JobPage() {
       <div className="card mx-auto max-w-2xl space-y-4">
         <h1 className="truncate text-lg font-semibold">{job.file_name}</h1>
         {job.status === 'failed' || live?.status === 'failed' ? (
-          <ErrorBox onRetry={job.has_media ? async () => { await api.retry(job.id); load(); } : undefined}>
+          <ErrorBox onRetry={job.has_media || job.source_url ? async () => { await api.retry(job.id); load(); } : undefined}>
             {live?.error ?? job.error ?? 'Processing failed.'}
           </ErrorBox>
         ) : (
@@ -59,16 +64,20 @@ export default function JobPage() {
   const timed = segments.some((s) => s.end > 0);
   const hasTranslation = segments.some((s) => s.translation);
   const active = timed ? activeIndex(segments, time) : -1;
-  const stem = job.file_name.replace(/\.[^.]+$/, '');
 
   const patch = (i: number, p: Partial<Segment>) => {
     setSegments((s) => s.map((x, j) => (j === i ? { ...x, ...p } : x)));
     setDirty(true);
   };
+  const setGender = (label: string, gender: Gender) => {
+    setSpeakers((sp) => sp.map((x) => (x.label === label ? { ...x, gender } : x)));
+    setDirty(true);
+  };
   const save = async () => {
-    const j = await api.saveSegments(job.id, segments);
+    const j = await api.saveSegments(job.id, segments, speakers);
     setJob(j);
     setSegments(j.segments);
+    setSpeakers(j.speakers ?? []);
     setDirty(false);
     setEditing(false);
   };
@@ -76,16 +85,6 @@ export default function JobPage() {
     // server-side export so it always matches what's saved; links carry the token for the download
     window.location.href = authedUrl(`/api/transcriptions/${job.id}/export`, { format, kind });
   };
-  const makeDub = async (k: 'native' | 'translation') => {
-    setDub({ busy: true });
-    try {
-      const { blob, provider } = await api.dub(job.id, k);
-      setDub({ busy: false, url: URL.createObjectURL(blob), kind: k, provider });
-    } catch (e) {
-      setDub({ busy: false, error: e instanceof Error ? e.message : String(e) });
-    }
-  };
-
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -138,31 +137,8 @@ export default function JobPage() {
           </div>
 
           {timed && (
-            <div className="card space-y-3">
-              <h2 className="font-semibold">Audio → audio</h2>
-              <p className="text-sm text-slate-500">
-                Re-voice the whole recording with an AI voice. Every line is spoken at its original timestamp, so the track lines up with the video.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button className="btn-primary" disabled={dub.busy} onClick={() => makeDub('native')}>🔁 Re-voice original</button>
-                {hasTranslation && (
-                  <button className="btn-primary" disabled={dub.busy} onClick={() => makeDub('translation')}>🌍 Dub in {job.translate_to}</button>
-                )}
-              </div>
-              {dub.busy && <ProgressBar value={50} label="Generating speech for every line… (cached after the first time)" />}
-              {dub.error && <ErrorBox>{dub.error}</ErrorBox>}
-              {dub.url && (
-                <div className="space-y-2">
-                  <audio controls src={dub.url} className="w-full" />
-                  <p className="text-xs text-slate-500">
-                    Voice: {dub.provider?.split(',').map((p) => ({ gemini: 'Gemini TTS', edge: 'Edge TTS (free fallback)' }[p] ?? p)).join(' + ')}
-                  </p>
-                  <button className="btn-ghost" onClick={() => fetch(dub.url!).then((r) => r.blob()).then((b) => download(b, `${stem}.${dub.kind}.dub.wav`))}>
-                    ⬇ Download WAV
-                  </button>
-                </div>
-              )}
-            </div>
+            <VoicePanel job={job} cloningAvailable={cloningAvailable} mode={voiceMode} onModeChange={setVoiceMode}
+              onConsentChange={(given) => setJob({ ...job, clone_consent: given })} />
           )}
         </section>
 
@@ -170,16 +146,17 @@ export default function JobPage() {
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Transcript <span className="text-sm font-normal text-slate-500">· {segments.length} lines</span></h2>
             <div className="flex gap-2">
-              {editing && <button className="btn-ghost" onClick={() => { setSegments(job.segments); setDirty(false); setEditing(false); }}>Cancel</button>}
+              {editing && <button className="btn-ghost" onClick={() => { setSegments(job.segments); setSpeakers(job.speakers ?? []); setDirty(false); setEditing(false); }}>Cancel</button>}
               {editing
                 ? <button className="btn-primary" disabled={!dirty} onClick={save}>Save</button>
                 : <button className="btn-ghost" onClick={() => setEditing(true)}>✏️ Edit</button>}
             </div>
           </div>
-          <SegmentList segments={segments} active={active} editing={editing} timed={timed} idPrefix={job.id}
+          <SegmentList segments={segments} speakers={speakers} active={active} editing={editing} timed={timed} idPrefix={job.id}
+            onSpeakerChange={setGender} voiceKey={voiceMode}
             languages={{ native: job.detected_language, translation: job.translate_to }}
             onSeek={(t) => player.current?.seek(t)} onChange={patch}
-            speech={(s, k) => () => api.segmentSpeech(job.id, s.id, k)} />
+            speech={(s, k) => () => api.segmentSpeech(job.id, s.id, k, voiceMode)} />
         </section>
       </div>
     </div>

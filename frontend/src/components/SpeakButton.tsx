@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { bcp47, hasOfflineVoice, lineLanguage, speakOffline } from '../lib/localTts';
+import { bcp47, hasOfflineVoice, lineLanguage, pickOsVoice, speakOffline } from '../lib/localTts';
+import type { Gender } from '../lib/types';
 
 // One shared <audio> so starting a new clip stops the previous one.
 let current: HTMLAudioElement | null = null;
@@ -13,11 +14,12 @@ type State = 'idle' | 'loading' | 'playing';
  *   2. browser — Meta MMS-TTS in a Web Worker (works offline once the voice is cached)
  *   3. OS      — Web Speech API (always available; quality depends on installed voices)
  */
-export default function SpeakButton({ cacheKey, fetchAudio, text, langHint, title = 'Listen' }: {
+export default function SpeakButton({ cacheKey, fetchAudio, text, langHint, gender = 'unknown', title = 'Listen' }: {
   cacheKey: string;
   fetchAudio?: () => Promise<Blob>;
   text: string;
   langHint?: string | null;
+  gender?: Gender;
   title?: string;
 }) {
   const [state, setState] = useState<State>('idle');
@@ -40,6 +42,8 @@ export default function SpeakButton({ cacheKey, fetchAudio, text, langHint, titl
     const u = new SpeechSynthesisUtterance(text);
     const tag = bcp47(language);
     if (tag) u.lang = tag;
+    const v = pickOsVoice(tag, gender);
+    if (v) u.voice = v;
     u.onend = u.onerror = () => set('idle');
     speechSynthesis.cancel();
     speechSynthesis.speak(u);

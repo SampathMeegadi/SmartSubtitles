@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from app.config import get_settings
 from app.services import gemini
 
 
@@ -13,11 +14,18 @@ def fake_gemini(monkeypatch):
             detected_language="Telugu",
             confidence_score=0.93,
             speaker_count=2,
+            speakers=[gemini._GSpeaker(label="Speaker 1", gender="male"),
+                      gemini._GSpeaker(label="Speaker 2", gender="female")],
             segments=[
                 gemini._GSegment(speaker="Speaker 1", start_seconds=0, end_seconds=1.5, native="నువ్వు ఏం చేస్తున్నావ్",
-                                 roman="nuvvu em chestunnav", translation="What are you doing?" if translate_to else None),
+                                 roman="nuvvu em chestunnav", type="speech", emotion="surprised",
+                                 translation="What are you doing?" if translate_to else None),
                 # leaked native script in `roman` must be repaired by the pipeline
-                gemini._GSegment(speaker="Speaker 2", start_seconds=1.6, end_seconds=3, native="ఇంటికి", roman="ఇంటికి"),
+                gemini._GSegment(speaker="Speaker 2", start_seconds=1.6, end_seconds=3, native="ఇంటికి", roman="ఇంటికి",
+                                 type="speech", emotion="neutral"),
+                # laughter: no words, must stay silent in the dub
+                gemini._GSegment(speaker="Speaker 2", start_seconds=3.2, end_seconds=4, native="", roman="",
+                                 type="event", event="laughter", emotion="happy"),
             ],
         )
 
@@ -26,6 +34,8 @@ def fake_gemini(monkeypatch):
 
     monkeypatch.setattr(gemini, "transcribe_file", fake_transcribe)
     monkeypatch.setattr(gemini, "synthesize_speech", fake_tts)
+    # keep tests offline: only the (faked) Gemini voice, never the real Edge service
+    monkeypatch.setattr(get_settings(), "tts_providers", "gemini")
 
 
 async def _wait_done(c, job_id):
@@ -88,6 +98,10 @@ async def test_full_flow(auth_client, fake_gemini):
     assert speech.status_code == 200 and speech.content[:4] == b"RIFF"
     dub = await c.get(f"/api/transcriptions/{job['id']}/dub", params={"kind": "translation"})
     assert dub.status_code == 400  # segment 2 has no translation -> refuse before spending TTS
+    # new fields survive the round trip
+    assert job["speakers"] == [{"label": "Speaker 1", "gender": "male"}, {"label": "Speaker 2", "gender": "female"}]
+    assert job["segments"][2] == {**job["segments"][2], "type": "event", "event": "laughter", "native": "[laughter]"}
+    assert job["segments"][0]["emotion"] == "surprised"
     dub = await c.get(f"/api/transcriptions/{job['id']}/dub", params={"kind": "native"})
     assert dub.status_code == 200 and dub.content[:4] == b"RIFF"
 
