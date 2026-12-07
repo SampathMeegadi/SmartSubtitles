@@ -28,6 +28,7 @@ miniaudio>=1.60     # MP3 -> PCM without ffmpeg
 numpy>=1.26         # pitch analysis, audio buffers
 indic-transliteration>=2.3
 httpx>=0.27
+yt-dlp>=2025.1     # downloads from YouTube and 1,000+ sites (needs ffmpeg to merge streams)
 
 # --- Evaluation ---
 jiwer>=3.0

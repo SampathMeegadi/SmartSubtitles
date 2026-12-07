@@ -5,6 +5,11 @@ on:
     branches: [main, redesign]
   pull_request:
 
+env:
+  # @huggingface/transformers depends on onnxruntime-node, whose install script tries to download
+  # CUDA binaries (404 on GitHub runners). The app only uses onnxruntime-web in the browser.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   backend:
     runs-on: ubuntu-latest
